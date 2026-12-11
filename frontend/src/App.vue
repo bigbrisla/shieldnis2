@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Building2, LayoutDashboard, LogOut, Menu, ShieldCheck, X } from 'lucide-vue-next'
+import { Building2, LayoutDashboard, LogOut, Menu, ShieldCheck, UserCog, Users, X } from 'lucide-vue-next'
 import { computed, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import OrgSelector from '@/components/OrgSelector.vue'
@@ -14,16 +14,18 @@ const route = useRoute()
 const router = useRouter()
 const mobileOpen = ref(false)
 
-const isPublic = computed(() => route.meta.public === true)
+const isPublic = computed(() => route.meta.public === true || route.meta.bare === true)
 const nav = computed(() => [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, show: true },
   { to: '/organizations', label: 'Organizzazioni e domini', icon: Building2, show: auth.canScan },
+  { to: '/users', label: 'Utenti', icon: Users, show: auth.isAdmin },
+  { to: '/account', label: 'Il mio account', icon: UserCog, show: true },
 ].filter((n) => n.show))
 
 watch(
-  () => auth.isAuthenticated,
+  () => auth.isAuthenticated && !auth.user?.must_change_password,
   (ok) => {
-    if (ok) void org.loadOrganizations()
+    if (ok && !auth.user?.must_change_password) void org.loadOrganizations()
     else { org.reset(); scans.stop() }
   },
   { immediate: true },

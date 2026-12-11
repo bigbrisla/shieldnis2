@@ -7,6 +7,7 @@ const REFRESH_KEY = 'shieldnis2.refresh'
 // see ARCHITECTURE.md: to be moved to an httpOnly cookie).
 let accessToken: string | null = null
 let onSessionExpired: (() => void) | null = null
+let onPasswordChangeRequired: (() => void) | null = null
 
 export const tokens = {
   get access() {
@@ -25,6 +26,9 @@ export const tokens = {
   },
   onExpired(cb: () => void) {
     onSessionExpired = cb
+  },
+  onPasswordChangeRequired(cb: () => void) {
+    onPasswordChangeRequired = cb
   },
 }
 
@@ -70,6 +74,10 @@ http.interceptors.response.use(undefined, async (error: AxiosError) => {
       return http(original)
     }
     onSessionExpired?.()
+  }
+  const detail = (error.response?.data as { detail?: unknown } | undefined)?.detail
+  if (error.response?.status === 403 && detail === 'password_change_required') {
+    onPasswordChangeRequired?.()
   }
   return Promise.reject(error)
 })

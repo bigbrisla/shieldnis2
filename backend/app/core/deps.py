@@ -32,7 +32,7 @@ def _unauthorized(detail: str = "Autenticazione richiesta") -> HTTPException:
     )
 
 
-async def get_current_user(
+async def get_authenticated_user(
     db: DbSession,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
 ) -> User:
@@ -46,6 +46,19 @@ async def get_current_user(
     user = await db.get(User, user_id)
     if user is None or not user.is_active:
         raise _unauthorized()
+    return user
+
+
+AuthenticatedUser = Annotated[User, Depends(get_authenticated_user)]
+
+
+async def get_current_user(user: AuthenticatedUser) -> User:
+    """Authenticated user who is allowed to use the application.
+
+    Users with a temporary password can only reach /me and /auth/password.
+    """
+    if user.must_change_password:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "password_change_required")
     return user
 
 
@@ -96,6 +109,15 @@ class TenantScope:
         if domain is None:
             raise not_found("Dominio")
         return domain
+
+    async def get_managed_user(self, user_id: uuid.UUID) -> User:
+        """A user of the caller's partner (user management is partner-wide)."""
+        user = await self.db.scalar(
+            select(User).where(User.id == user_id, User.partner_id == self.user.partner_id)
+        )
+        if user is None:
+            raise not_found("Utente")
+        return user
 
     async def get_scan(self, scan_id: uuid.UUID) -> Scan:
         stmt = (

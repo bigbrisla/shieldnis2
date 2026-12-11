@@ -44,10 +44,23 @@ export const useAuthStore = defineStore('auth', () => {
     if (refresh) await authApi.logout(refresh).catch(() => undefined)
   }
 
+  /** Change own password; the backend revokes all sessions and returns a fresh pair. */
+  async function changePassword(current: string, next: string): Promise<void> {
+    tokens.set(await authApi.changePassword(current, next))
+    user.value = await authApi.me()
+  }
+
+  async function reloadUser(): Promise<void> {
+    user.value = await authApi.me()
+  }
+
   function expire(): void {
     tokens.clear()
     user.value = null
   }
 
-  return { user, ready, isAuthenticated, canScan, isAdmin, bootstrap, login, logout, expire }
+  return {
+    user, ready, isAuthenticated, canScan, isAdmin,
+    bootstrap, login, logout, changePassword, reloadUser, expire,
+  }
 })

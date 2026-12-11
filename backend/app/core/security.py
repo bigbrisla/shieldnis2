@@ -24,6 +24,42 @@ class TokenError(Exception):
     pass
 
 
+PASSWORD_MIN_LENGTH = 12
+PASSWORD_MAX_LENGTH = 128
+_COMMON_PASSWORDS = frozenset(
+    {
+        "password1234", "passwordpassword", "123456789012", "qwertyuiopas", "amministratore",
+        "password123!", "Password1234", "changeme1234", "welcome12345", "iloveyou1234",
+    }
+)  # fmt: skip
+
+
+class WeakPasswordError(ValueError):
+    pass
+
+
+def check_password_policy(password: str, email: str | None = None) -> None:
+    """NIST SP 800-63B style: length over composition rules, block trivial values."""
+    if len(password) < PASSWORD_MIN_LENGTH:
+        raise WeakPasswordError(
+            f"La password deve contenere almeno {PASSWORD_MIN_LENGTH} caratteri"
+        )
+    if len(password) > PASSWORD_MAX_LENGTH:
+        raise WeakPasswordError(f"La password non può superare {PASSWORD_MAX_LENGTH} caratteri")
+    lowered = password.lower()
+    if len(set(lowered)) < 4 or lowered in {p.lower() for p in _COMMON_PASSWORDS}:
+        raise WeakPasswordError("La password è troppo semplice o molto diffusa")
+    if email:
+        local = email.split("@", 1)[0].lower()
+        if len(local) >= 4 and local in lowered:
+            raise WeakPasswordError("La password non può contenere il nome utente dell'email")
+
+
+def generate_temporary_password() -> str:
+    """One-time password shown once to the admin; the user must change it at first login."""
+    return secrets.token_urlsafe(12)
+
+
 def hash_password(password: str) -> str:
     return _hasher.hash(password)
 

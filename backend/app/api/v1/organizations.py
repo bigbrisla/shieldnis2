@@ -3,7 +3,7 @@ import uuid
 from fastapi import APIRouter, status
 from sqlalchemy import func, select
 
-from app.core.deps import CurrentUser, IsMspAdmin, Scope
+from app.core.deps import AuthenticatedUser, IsMspAdmin, Scope
 from app.models import Asset, Domain, Finding, Organization, Scan
 from app.models.enums import AssetKind, ScanStatus, Severity
 from app.schemas.organization import OrganizationCreate, OrganizationOut
@@ -15,7 +15,7 @@ router = APIRouter(tags=["organizations"])
 
 
 @router.get("/me", response_model=UserOut)
-async def me(user: CurrentUser) -> UserOut:
+async def me(user: AuthenticatedUser) -> UserOut:
     return UserOut.model_validate(user)
 
 

@@ -59,3 +59,26 @@ def test_settings_errors_do_not_leak_secrets() -> None:
                  database_url="postgresql+asyncpg://u:change-me-pw@db/x")  # fmt: skip
     assert "dev-only-super-secret" not in str(exc.value)
     assert "change-me-pw" not in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    ("password", "ok"),
+    [("corto", False), ("aaaaaaaaaaaaaaa", False), ("Password1234", False),
+     ("mario.rossi-2026!", False), ("cavallo batteria graffetta", True),
+     ("Tr0ub4dor&3-xyz", True), ("x" * 129, False)],
+)  # fmt: skip
+def test_password_policy(password: str, ok: bool) -> None:
+    from app.core.security import WeakPasswordError, check_password_policy
+
+    if ok:
+        check_password_policy(password, "mario.rossi@azienda.it")
+    else:
+        with pytest.raises(WeakPasswordError):
+            check_password_policy(password, "mario.rossi@azienda.it")
+
+
+def test_temporary_password_satisfies_policy() -> None:
+    from app.core.security import check_password_policy, generate_temporary_password
+
+    for _ in range(50):
+        check_password_policy(generate_temporary_password(), "utente@azienda.it")

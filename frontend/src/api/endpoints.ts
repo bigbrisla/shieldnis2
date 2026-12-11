@@ -9,6 +9,9 @@ import type {
   Severity,
   TokenPair,
   User,
+  UserCreate,
+  UserUpdate,
+  UserWithTemporaryPassword,
 } from './types'
 
 export const authApi = {
@@ -16,6 +19,23 @@ export const authApi = {
     http.post<TokenPair>('/auth/login', { email, password, otp: otp || null }).then((r) => r.data),
   logout: (refresh_token: string) => http.post('/auth/logout', { refresh_token }),
   me: () => http.get<User>('/me').then((r) => r.data),
+  changePassword: (current_password: string, new_password: string) =>
+    http.post<TokenPair>('/auth/password', { current_password, new_password }).then((r) => r.data),
+  totpEnroll: () =>
+    http.post<{ secret: string; otpauth_uri: string }>('/auth/totp/enroll').then((r) => r.data),
+  totpVerify: (code: string) => http.post('/auth/totp/verify', { code }),
+  totpDisable: (password: string, code: string) => http.post('/auth/totp/disable', { password, code }),
+}
+
+export const usersApi = {
+  list: () => http.get<User[]>('/users').then((r) => r.data),
+  create: (payload: UserCreate) =>
+    http.post<UserWithTemporaryPassword>('/users', payload).then((r) => r.data),
+  update: (id: string, payload: UserUpdate) =>
+    http.patch<User>(`/users/${id}`, payload).then((r) => r.data),
+  resetPassword: (id: string) =>
+    http.post<UserWithTemporaryPassword>(`/users/${id}/reset-password`).then((r) => r.data),
+  reset2fa: (id: string) => http.post<User>(`/users/${id}/reset-2fa`).then((r) => r.data),
 }
 
 export const orgApi = {

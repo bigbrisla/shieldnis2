@@ -15,4 +15,8 @@ tokens.onExpired(() => {
   void router.push({ name: 'login', query: { expired: '1' } })
 })
 
+tokens.onPasswordChangeRequired(() => {
+  void router.push({ name: 'change-password' })
+})
+
 app.mount('#app')

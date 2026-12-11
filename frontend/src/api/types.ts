@@ -19,8 +19,25 @@ export interface User {
   role: Role
   partner_id: string
   organization_id: string | null
+  is_active: boolean
   totp_enabled: boolean
+  must_change_password: boolean
   last_login_at: string | null
+  created_at: string
+}
+
+export interface UserCreate {
+  email: string
+  full_name: string
+  role: Role
+  organization_id: string | null
+}
+
+export type UserUpdate = Partial<Pick<User, 'full_name' | 'role' | 'organization_id' | 'is_active'>>
+
+export interface UserWithTemporaryPassword {
+  user: User
+  temporary_password: string
 }
 
 export interface Organization {

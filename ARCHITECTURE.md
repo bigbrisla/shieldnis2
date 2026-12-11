@@ -35,17 +35,17 @@ Stato real-time della scansione: **polling** `GET /api/v1/scans/{id}` ogni 2s.
 │   ├── Dockerfile              # utente non-root
 │   ├── pyproject.toml
 │   ├── alembic.ini
-│   ├── alembic/versions/       # 0001_initial.py, ...
+│   ├── alembic/versions/       # 0001_initial.py, 0002_user_management.py, ...
 │   ├── app/
 │   │   ├── main.py             # app factory, CORS, router, healthcheck
 │   │   ├── core/
 │   │   │   ├── config.py       # Settings (env), validazione secret in production
-│   │   │   ├── security.py     # argon2, JWT access/refresh, TOTP
-│   │   │   └── deps.py         # current_user, require_role, TenantScope
+│   │   │   ├── security.py     # argon2, JWT access/refresh, TOTP, policy password
+│   │   │   └── deps.py         # current_user (blocca must_change_password), require_role, TenantScope
 │   │   ├── db/                 # base.py (DeclarativeBase, mixin), session.py
 │   │   ├── models/             # partner, organization, user, refresh_token, domain, scan, finding, asset, audit_event
 │   │   ├── schemas/            # Pydantic I/O (mai esporre i modelli ORM direttamente)
-│   │   ├── api/v1/             # auth, me, organizations, domains, scans, findings, reports, dashboard
+│   │   ├── api/v1/             # auth, me, users, organizations, domains, scans, findings, reports, dashboard
 │   │   ├── services/
 │   │   │   ├── nis2_catalog.py # check_id -> severity, articolo, impatto business, rimedi
 │   │   │   ├── scoring.py      # NIS2 Readiness Score (funzione pura)
@@ -53,6 +53,7 @@ Stato real-time della scansione: **polling** `GET /api/v1/scans/{id}` ogni 2s.
 │   │   │   ├── queue.py        # ARQ pool + client Redis condiviso
 │   │   │   ├── rate_limit.py   # rate limit login (Redis, fail-open)
 │   │   │   ├── domain_service.py # verifica TXT della proprietà del dominio
+│   │   │   ├── user_service.py # regole gestione utenti (scope ruolo, ultimo admin, revoca token)
 │   │   │   ├── audit.py
 │   │   │   └── report_pdf.py   # generazione PDF
 │   │   ├── scanner/
@@ -78,9 +79,11 @@ Stato real-time della scansione: **polling** `GET /api/v1/scans/{id}` ogni 2s.
         ├── stores/             # auth.ts, org.ts (org selezionata in localStorage), scans.ts (polling 2s)
         ├── router/             # route + guard per ruolo (meta.roles)
         ├── composables/        # format.ts (date, etichette, scoreBand), nis2.ts (titoli articoli)
-        ├── views/              # LoginView, DashboardView, ScanDetailView, OrganizationsView
+        ├── views/              # LoginView, DashboardView, ScanDetailView, OrganizationsView,
+        │                       # UsersView, AccountView, ChangePasswordView
         └── components/         # ScoreGauge, ScanHistoryChart, ArticleBars, FindingsTable, ScanLauncher,
-                                # SeverityBadge, SeveritySwatch, StatTile, OrgSelector
+                                # SeverityBadge, SeveritySwatch, StatTile, OrgSelector, BaseModal,
+                                # PasswordChangeForm, TemporaryPasswordDialog, TwoFactorSettings
 ```
 
 ---
@@ -98,7 +101,14 @@ Gerarchia: **Partner (MSP)** → **Organization (PMI)** → **Users**.
 - Ogni accesso a dati passa da `TenantScope` (`core/deps.py`), che filtra per `partner_id` o `organization_id`.
 - Risorsa fuori scope ⇒ **404** (non 403) per non rivelarne l'esistenza.
 - JWT: access token 15 min, refresh token 7 giorni **con rotazione** (`jti` salvato in `refresh_tokens`, revocato a ogni uso/logout). Riuso di un refresh revocato ⇒ revoca di tutti i token dell'utente.
-- TOTP: `POST /auth/totp/enroll` + `/auth/totp/verify`; se `totp_enabled`, il login richiede `otp`.
+- TOTP: `POST /auth/totp/enroll` + `/auth/totp/verify`; se `totp_enabled`, il login richiede `otp`. Disattivazione con `/auth/totp/disable` (password + codice).
+
+### Gestione utenti
+- Solo `msp_admin`, sempre nel proprio partner (`TenantScope.get_managed_user`, fuori scope ⇒ 404). Un `client_readonly` deve avere un'org del partner; i ruoli staff hanno `organization_id = NULL`.
+- Creazione e reset password generano una **password temporanea** mostrata una sola volta e impostano `must_change_password`: finché è attivo, ogni endpoint autenticato tranne `/me` e `/auth/password` risponde **403 `password_change_required`** e il frontend forza `/change-password`.
+- Policy password (`core/security.py::check_password_policy`): 12–128 caratteri, almeno 4 caratteri distinti, non in lista comune, non contiene la parte locale dell'email.
+- `POST /auth/password`: verifica la password attuale (rate limit), revoca tutti i refresh token e restituisce una nuova coppia di token.
+- Regole (`services/user_service.py`, violazione ⇒ 409): nessun admin cambia il proprio ruolo, si disattiva o si reimposta la password da qui; deve restare almeno un `msp_admin` attivo. Disattivazione, reset password e reset 2FA revocano i refresh token (l'access token in corso viene rifiutato perché l'utente risulta inattivo).
 
 ---
 
@@ -118,7 +128,7 @@ users
   id PK, partner_id FK->partners (CASCADE), organization_id FK->organizations NULL (CASCADE),
   email UNIQUE (lowercase), password_hash, full_name,
   role CHECK IN ('msp_admin','analyst','client_readonly'),
-  is_active, totp_secret NULL, totp_enabled, last_login_at NULL
+  is_active, must_change_password, totp_secret NULL, totp_enabled, last_login_at NULL
   CHECK (role <> 'client_readonly' OR organization_id IS NOT NULL)
 
 refresh_tokens
@@ -198,8 +208,12 @@ Fasce UI: 0–49 rosso "Non conforme", 50–79 ambra "Parzialmente pronto", 80�
 | Metodo | Path | Ruoli |
 |---|---|---|
 | POST | `/auth/login`, `/auth/refresh`, `/auth/logout` | pubblico / autenticato |
-| POST | `/auth/totp/enroll`, `/auth/totp/verify` | autenticato |
+| POST | `/auth/totp/enroll`, `/auth/totp/verify`, `/auth/totp/disable` | autenticato |
+| POST | `/auth/password` | autenticato (anche con `must_change_password`) |
 | GET | `/me` | tutti |
+| GET/POST | `/users` (`?organization_id=`) | msp_admin |
+| PATCH | `/users/{id}` (nome, ruolo, org, `is_active`) | msp_admin |
+| POST | `/users/{id}/reset-password`, `/users/{id}/reset-2fa` | msp_admin |
 | GET/POST | `/organizations` | GET tutti · POST msp_admin |
 | GET/POST | `/organizations/{id}/domains` | GET tutti · POST msp_admin, analyst |
 | POST | `/domains/{id}/verify` | msp_admin, analyst |
@@ -209,7 +223,7 @@ Fasce UI: 0–49 rosso "Non conforme", 50–79 ambra "Parzialmente pronto", 80�
 | GET | `/scans/{id}/report.pdf` | tutti |
 | GET | `/organizations/{id}/dashboard` | tutti |
 
-Errori: formato `{"detail": "..."}`; 401 token mancante/scaduto, 404 fuori scope, 409 scansione già in corso sullo stesso dominio, 429 rate limit login.
+Errori: formato `{"detail": "..."}`; 401 token mancante/scaduto, 404 fuori scope, 403 `password_change_required`, 409 scansione già in corso sullo stesso dominio / email duplicata / regola utenti violata, 422 password non conforme, 429 rate limit login.
 
 ---
 

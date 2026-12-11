@@ -5,9 +5,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select, update
 
 from app.core.config import get_settings
-from app.core.deps import CurrentUser, DbSession
+from app.core.deps import AuthenticatedUser, CurrentUser, DbSession
 from app.core.security import (
     TokenError,
+    WeakPasswordError,
+    check_password_policy,
     create_access_token,
     create_refresh_token,
     decode_token,
@@ -21,13 +23,16 @@ from app.core.security import (
 from app.models import RefreshToken, User
 from app.schemas.auth import (
     LoginRequest,
+    PasswordChangeRequest,
     RefreshRequest,
     TokenPair,
+    TotpDisableRequest,
     TotpEnrollResponse,
     TotpVerifyRequest,
 )
 from app.services.audit import record_event
 from app.services.rate_limit import RateLimiter, get_login_rate_limiter
+from app.services.user_service import revoke_refresh_tokens
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -140,5 +145,53 @@ async def totp_verify(payload: TotpVerifyRequest, user: CurrentUser, db: DbSessi
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Codice non valido")
     user.totp_enabled = True
     record_event(db, "auth.totp_enabled", user_id=user.id)
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/password", response_model=TokenPair)
+async def change_password(
+    payload: PasswordChangeRequest,
+    user: AuthenticatedUser,
+    db: DbSession,
+    limiter: Annotated[RateLimiter, Depends(get_login_rate_limiter)],
+) -> TokenPair:
+    """Change own password (also completes the forced change of a temporary password).
+
+    All existing sessions are revoked and a fresh token pair is returned.
+    """
+    if not await limiter.allow(f"password:{user.id}"):
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS, "Troppi tentativi, riprovare tra poco"
+        )
+    if not verify_password(payload.current_password, user.password_hash):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Password attuale non corretta")
+    if payload.new_password == payload.current_password:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "La nuova password deve essere diversa"
+        )
+    try:
+        check_password_policy(payload.new_password, user.email)
+    except WeakPasswordError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+
+    user.password_hash = hash_password(payload.new_password)
+    user.must_change_password = False
+    await revoke_refresh_tokens(db, user.id)
+    record_event(db, "auth.password_changed", user_id=user.id)
+    return await _issue_tokens(db, user)
+
+
+@router.post("/totp/disable", status_code=status.HTTP_204_NO_CONTENT)
+async def totp_disable(payload: TotpDisableRequest, user: CurrentUser, db: DbSession) -> Response:
+    if not user.totp_enabled:
+        raise HTTPException(status.HTTP_409_CONFLICT, "2FA non attiva")
+    if not verify_password(payload.password, user.password_hash) or not verify_totp(
+        user.totp_secret, payload.code
+    ):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Password o codice non validi")
+    user.totp_enabled = False
+    user.totp_secret = None
+    record_event(db, "auth.totp_disabled", user_id=user.id)
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
