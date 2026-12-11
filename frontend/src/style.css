@@ -1,0 +1,16 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* Status palette (reserved: always paired with icon + label) */
+  --color-status-good: #0aac23;
+  --color-status-warning: #fbb315;
+  --color-status-serious: #f18a59;
+  --color-status-critical: #dc3c3d;
+  /* Single-series data hue */
+  --color-series: #257de0;
+}
+
+body {
+  @apply bg-slate-50 text-slate-900 antialiased;
+}
